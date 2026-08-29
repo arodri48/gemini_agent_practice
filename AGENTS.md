@@ -1,70 +1,49 @@
 # Agent Guidance: Gemini Agent Practice
 
-Welcome to the **gemini_agent_practice** repository. This document provides essential context, architectural patterns, and execution guidelines for AI coding agents working within this workspace.
+Welcome to **gemini_agent_practice**. This workspace demonstrates single-agent and multi-agent workflows using the **Google GenAI SDK** (`google-genai`).
+
+This document serves as the high-level entry point following the **progressive disclosure pattern**. For deep dives, refer to the modular guides in the [`agent_docs/`](./agent_docs/) directory.
 
 ---
 
-## 1. Overview & Purpose
+## 1. Quickstart & Execution
 
-This repository contains focused Python scripts demonstrating agentic workflows, multi-turn reasoning, and function calling (tool use) using the **Google GenAI SDK** (`google-genai`).
+```bash
+# Activate virtual environment
+source .venv/bin/activate
 
-Key concepts implemented:
-- Tool definition and registration using native Python type annotations and docstrings.
-- Multi-step iterative execution loops (`while response.function_calls:`).
-- Disabling automatic client-side tool execution to maintain explicit control over tool execution and logging.
-- Structured tool responses and self-correcting error handling.
-
----
-
-## 2. Environment & Dependencies
-
-- **Python Version**: Python 3.12+
-- **Virtual Environment**: `.venv` in workspace root.
-  - To activate: `source .venv/bin/activate`
-  - Direct interpreter path: `.venv/bin/python`
-- **Core Packages**:
-  - `google-genai` (Google GenAI Python SDK)
-  - `python-dotenv` (Loads `GEMINI_API_KEY` from `.env`)
-- **Configuration**:
-  - `GEMINI_API_KEY` must be configured in `.env`.
-  - Default model: `gemini-3.7-flash`.
-
----
-
-## 3. Project Structure
-
-```
-.
-├── .env                       # Environment variables (GEMINI_API_KEY)
-├── .venv/                     # Python virtual environment
-├── AGENTS.md                  # Context and guidelines for AI agents
-├── app.py                     # Minimal baseline generate_content example
-├── weather_reporter.py        # Weather query agent using Chats API & tool calling
-├── calculator_agent.py        # Multi-step math solver forbidding mental math
-├── file_analyst_agent.py      # Exploratory file system agent with error recovery
-├── ecommerce_manger_agent.py  # Human-in-the-loop (HITL) return & refund manager agent
-└── dummy_folder/              # Local fixture directory used for testing
-    ├── notes.txt              # Text file containing hidden secret message
-    ├── data.csv               # Sample structured tabular data
-    └── image.png              # Placeholder binary asset
+# Run any agent script
+python calculator_agent.py
+python file_analyst_agent.py
+python ecommerce_manger_agent.py
+python copywriter_editor_agent.py
 ```
 
+- **Runtime**: Python 3.12+ in `.venv/`
+- **SDK**: `google-genai` (v1.x SDK with `google.genai.types`)
+- **Config**: `GEMINI_API_KEY` loaded via `python-dotenv` from `.env`
+- **Default Model**: `gemini-3.7-flash`
+
 ---
 
-## 4. Architectural Patterns & Best Practices
+## 2. Repository Index
 
-### A. Google GenAI SDK Usage
-Always use the official `google-genai` SDK:
-```python
-from google import genai
-from google.genai import types
+| File | Type | Pattern & Role |
+| :--- | :--- | :--- |
+| [`app.py`](./app.py) | Baseline | Minimal `client.models.generate_content` example. |
+| [`weather_reporter.py`](./weather_reporter.py) | Single-Agent | Chats API with basic tool calling. |
+| [`calculator_agent.py`](./calculator_agent.py) | Single-Agent | Multi-step arithmetic solver with mental math strictly forbidden. |
+| [`file_analyst_agent.py`](./file_analyst_agent.py) | Single-Agent | Environment explorer with error recovery and self-correction. |
+| [`ecommerce_manger_agent.py`](./ecommerce_manger_agent.py) | Single-Agent | Human-in-the-loop (HITL) return manager with dual-layer guardrails. |
+| [`copywriter_editor_agent.py`](./copywriter_editor_agent.py) | Multi-Agent | Peer review loop (Creative Writer $\leftrightarrow$ Structured Gatekeeper Editor). |
+| [`dummy_folder/`](./dummy_folder/) | Fixtures | Local test files (`notes.txt`, `data.csv`, `image.png`). |
 
-client = genai.Client()
-```
+---
 
-### B. Manual Agentic Tool Execution Loop
-By default, the Google GenAI SDK automatically resolves Python functions passed to `tools`. When implementing explicit agentic loops with visibility and step control, **disable automatic function calling**:
+## 3. Core Architecture at a Glance
 
+### A. Manual Function Calling Loop (Single-Agent)
+Disable client-side automatic execution to maintain control over loop observability and security checks:
 ```python
 chat = client.chats.create(
     model="gemini-3.7-flash",
@@ -72,82 +51,28 @@ chat = client.chats.create(
         tools=tools,
         temperature=0.0,
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-        system_instruction="Your system prompt...",
+        system_instruction="Strict system instructions...",
     ),
 )
 ```
 
-### C. Standard Dispatch & Response Loop
-When consuming function calls, follow this standard pattern:
+### B. Structured Outputs (Multi-Agent Gatekeepers)
+Use Pydantic models with `response_schema` and `response_mime_type="application/json"` for deterministic evaluation:
 ```python
-response = chat.send_message(user_input)
-
-while response.function_calls:
-    function_response_parts = []
-    for tool_call in response.function_calls:
-        func = available_tools.get(tool_call.name)
-        if func:
-            try:
-                tool_result = func(**tool_call.args)
-                payload = {"result": tool_result}
-            except Exception as e:
-                payload = {"error": f"{type(e).__name__}: {e}"}
-
-            function_response_parts.append(
-                types.Part.from_function_response(
-                    name=tool_call.name,
-                    response=payload,
-                )
-            )
-
-    response = chat.send_message(function_response_parts)
-```
-
-### D. Error Handling for Tool Calls
-Always return errors gracefully in the function response (`{"error": ...}`) rather than letting the script crash. This enables the model to inspect the failure, adjust its parameters, and self-correct on subsequent turns.
-
-### E. Human-in-the-Loop (HITL) Authorization
-For critical or high-risk operations (such as refunds, deletions, or external disbursements), agents should support Human-in-the-Loop (HITL) verification:
-- Tools can pause execution and prompt a human via standard I/O (e.g., `input()`).
-- The returned decision string (`"APPROVED"` vs `"DENIED"`) is piped back into the conversation history, allowing the model to adapt its subsequent path accordingly.
-
-```python
-def request_approval(amount: float) -> str:
-    """Prompts human operator in terminal for approval."""
-    user_input = input(f"Agent requests approval for ${amount:.2f}. Approve? (Y/N): ").strip().upper()
-    return "APPROVED" if user_input == "Y" else "DENIED"
-```
-
-### F. Multi-Step Dependency Chaining & Conditional Branching
-Complex workflows often require enforcing strict prerequisite chains (e.g., `check_order` → `check_policy` → `request_approval` → `issue_refund`):
-- **Information Gathering**: The model calls discovery tools first to populate contextual parameters needed for decision making.
-- **Conditional Branching**: The agent's subsequent tool selections branch dynamically based on the outcome of previous steps (e.g. executing the action upon `"APPROVED"` vs synthesizing a polite refusal on `"DENIED"` without invoking the action tool).
-
-### G. Dual-Layer Guardrails (Prompt + Stateful Code Enforcement)
-To eliminate unauthorized or out-of-order execution, employ a defense-in-depth approach:
-1. **Prompt Guardrail**: Define strict, numbered step sequences within the `system_instruction`.
-2. **Stateful Code Guardrail**: Track internal authorization state in Python memory. If an action tool (like `issue_refund`) is called without prior approval, raise an exception or return an error payload to block execution at the code level:
-
-```python
-is_approved = False
-
-def issue_refund(order_id: str, amount: float) -> str:
-    global is_approved
-    if amount > 500 and not is_approved:
-        raise PermissionError(f"Cannot issue refund for {order_id} without manager approval.")
-    return f"Processed refund for {order_id}."
+class EditorReview(BaseModel):
+    is_approved: bool
+    feedback: str
 ```
 
 ---
 
-## 5. Running Scripts
+## 4. In-Depth Documentation (`agent_docs/`)
 
-Always execute scripts using the local virtual environment:
-```bash
-# Using activated environment
-source .venv/bin/activate
-python <script_name>.py
+Explore detailed architectural breakdowns and pattern guides:
 
-# Or directly invoking the venv python binary
-.venv/bin/python <script_name>.py
-```
+1. 📖 **[Single-Agent Patterns & Workflows](./agent_docs/single_agent_patterns.md)**
+   - Dispatch loops, error recovery, Human-in-the-Loop (HITL), and dual-layer guardrails.
+2. 👥 **[Multi-Agent Systems & Orchestration](./agent_docs/multi_agent_systems.md)**
+   - Topologies (Peer Review, Pipeline, Manager-Worker), sub-agents as tools, and orchestrator loops.
+3. 📐 **[Architecture & Principles](./agent_docs/architecture_and_principles.md)**
+   - Core principles, Single vs. Multi-agent decision matrix, and a step-by-step agent creation blueprint.
